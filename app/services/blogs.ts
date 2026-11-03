@@ -15,6 +15,7 @@ export const addBlog = async (title: string, author: string, url: string) => {
     title,
     author,
     url,
+    userId: 1, // Replace with the actual user ID when implementing authentication
   })
 }
 

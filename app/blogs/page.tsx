@@ -9,12 +9,7 @@ const BlogList = async ({
     searchParams: Promise<{ title?: string }>
 }) => {
     const { title } = await searchParams
-    const allBlogs = getBlogs()
-    const blogs = title
-        ? allBlogs.filter((blog) =>
-              blog.title.toLowerCase().includes(title.toLowerCase())
-          )
-        : allBlogs
+    const blogs = await getBlogs(title)
 
     return (
         <div>
@@ -24,7 +19,7 @@ const BlogList = async ({
                 <button type="submit">Search</button>
             </form>
             <ul>
-                {blogs.sort((a, b) => b.likes - a.likes).map((blog) => (
+                {blogs.map((blog) => (
                     <li key={blog.id}>
                         <Link href={`/blogs/${blog.id}`}>
                             <h2>{blog.title}</h2>

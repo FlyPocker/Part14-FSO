@@ -1,0 +1,2074 @@
+===== FILE: ./package.json =====
+{
+  "name": "blog-app",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui"
+  },
+  "dependencies": {
+    "@mdx-js/loader": "^3.1.1",
+    "@mdx-js/react": "^3.1.1",
+    "@neondatabase/serverless": "^1.2.0",
+    "@next/mdx": "^16.5.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/mdx": "^2.0.14",
+    "bcryptjs": "^3.0.3",
+    "drizzle-orm": "^0.45.4",
+    "next": "16.4.3",
+    "next-auth": "^5.0.0-beta.32",
+    "postcss": "^8.5.34",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/turbopack": "^4",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^18.0.10",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.3",
+    "postgres": "^4.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5"
+  }
+}
+
+===== FILE: ./drizzle/schema.ts =====
+import { pgTable } from "drizzle-orm/pg-core"
+import { sql } from "drizzle-orm"
+
+
+
+
+
+===== FILE: ./drizzle/relations.ts =====
+import { relations } from "drizzle-orm/relations";
+import {  } from "./schema";
+
+
+===== FILE: ./playwright.config.ts =====
+import { defineConfig } from "@playwright/test"
+import dotenv from "dotenv"
+
+// Load .env.test in CI, otherwise .env.local
+dotenv.config({ path: process.env.CI ? ".env.test" : ".env.local", quiet: true })
+
+export default defineConfig({
+  testDir: "./tests",
+  // tests share the same database, so they can not be run in parallel
+  workers: 1,
+  forbidOnly: !!process.env.CI,
+  reporter: process.env.CI ? "html" : "list",
+  use: {
+    baseURL: "http://localhost:3000",
+    trace: "retain-on-failure",
+  },
+  webServer: {
+    command: "npm run dev",
+    url: "http://localhost:3000",
+    reuseExistingServer: !process.env.CI,
+  },
+})
+
+===== FILE: ./tests/blog-app.spec.ts =====
+import { test, expect } from "@playwright/test"
+import { resetDatabase, createUser, loginUser, createBlog } from "./helpers"
+
+test.describe("Blog Application", () => {
+  test.beforeEach(async () => {
+    await resetDatabase()
+  })
+
+  test.describe("Authentication", () => {
+    test("user can register", async ({ page }) => {
+      await page.goto("/register")
+
+      await page.getByLabel("Username", { exact: true }).fill("testuser")
+      await page.getByLabel("Name", { exact: true }).fill("Test User")
+      await page.getByLabel("Password", { exact: true }).fill("testpass123")
+      await page
+        .getByLabel("Confirm Password", { exact: true })
+        .fill("testpass123")
+
+      await page.getByTestId("register-button").click()
+
+      // Should redirect to login page
+      await expect(page).toHaveURL("/login")
+    })
+
+    test("registration fails with short username", async ({ page }) => {
+      await page.goto("/register")
+
+      await page.getByLabel("Username", { exact: true }).fill("usr")
+      await page.getByLabel("Name", { exact: true }).fill("Test User")
+      await page.getByLabel("Password", { exact: true }).fill("testpass123")
+      await page
+        .getByLabel("Confirm Password", { exact: true })
+        .fill("testpass123")
+
+      await page.getByTestId("register-button").click()
+
+      // Should show error message
+      await expect(page.getByTestId("username-error")).toBeVisible()
+    })
+
+    test("registration fails with mismatched passwords", async ({ page }) => {
+      await page.goto("/register")
+
+      await page.getByLabel("Username", { exact: true }).fill("testuser")
+      await page.getByLabel("Name", { exact: true }).fill("Test User")
+      await page.getByLabel("Password", { exact: true }).fill("testpass123")
+      await page
+        .getByLabel("Confirm Password", { exact: true })
+        .fill("differentpass")
+
+      await page.getByTestId("register-button").click()
+
+      // Should show error message
+      await expect(page.getByTestId("passwordConfirm-error")).toBeVisible()
+    })
+
+    test("user can login", async ({ page }) => {
+      await createUser("testuser", "Test User", "testpass123")
+
+      await page.goto("/login")
+      await page.getByLabel("Username", { exact: true }).fill("testuser")
+      await page.getByLabel("Password", { exact: true }).fill("testpass123")
+      await page.getByTestId("login-button").click()
+
+      // Should redirect to home page and show success notification
+      await expect(page).toHaveURL("/")
+      await expect(page.getByTestId("notification")).toBeVisible()
+    })
+
+    test("login fails with wrong credentials", async ({ page }) => {
+      await createUser("testuser", "Test User", "testpass123")
+
+      await page.goto("/login")
+      await page.getByLabel("Username", { exact: true }).fill("testuser")
+      await page.getByLabel("Password", { exact: true }).fill("wrongpassword")
+      await page.getByTestId("login-button").click()
+
+      // Should show error message
+      await expect(page.getByTestId("error-message")).toBeVisible()
+    })
+
+    test("logged in user can see their info", async ({ page }) => {
+      await createUser("testuser", "Test User", "testpass123")
+      await loginUser(page, "testuser", "testpass123")
+
+      // Navigate to me page to see user info
+      await page.goto("/me")
+
+      // Should show username on me page
+      await expect(page.getByTestId("user-username")).toBeVisible()
+    })
+
+    test("user can logout", async ({ page }) => {
+      await createUser("testuser", "Test User", "testpass123")
+      await loginUser(page, "testuser", "testpass123")
+
+      await page.goto("/blogs")
+
+      // Click logout button
+      await page.getByRole("button", { name: /logout/i }).click()
+
+      // Should redirect and show login link in navbar
+      await expect(
+        page.getByRole("link", { name: "login", exact: true }),
+      ).toBeVisible()
+    })
+  })
+
+  test.describe("Navigation", () => {
+    test("home page can be opened", async ({ page }) => {
+      await page.goto("/")
+
+      // Should show the homepage content
+      await expect(page).toHaveURL("/")
+    })
+
+    test("navigation links are visible for non-logged in user", async ({
+      page,
+    }) => {
+      await page.goto("/")
+
+      // Should show login and register links in navbar
+      await expect(
+        page.getByRole("link", { name: "login", exact: true }),
+      ).toBeVisible()
+      await expect(
+        page.getByRole("link", { name: "register", exact: true }),
+      ).toBeVisible()
+    })
+
+    test("navigation links change after login", async ({ page }) => {
+      await createUser("testuser", "Test User", "testpass123")
+      await loginUser(page, "testuser", "testpass123")
+
+      await page.goto("/")
+
+      // Login and Register links in navbar should not be visible
+      await expect(
+        page.getByRole("link", { name: "login", exact: true }),
+      ).not.toBeVisible()
+      await expect(
+        page.getByRole("link", { name: "register", exact: true }),
+      ).not.toBeVisible()
+
+      // User-specific links should be visible
+      await expect(
+        page.getByRole("link", { name: "me", exact: true }),
+      ).toBeVisible()
+    })
+
+    test("user can navigate to blogs page", async ({ page }) => {
+      await page.goto("/")
+
+      // Click on blogs link in navbar
+      const blogsLink = page.getByRole("link", { name: "blogs", exact: true })
+      await blogsLink.click()
+
+      await expect(page).toHaveURL("/blogs")
+    })
+
+    test("logged in user can navigate to create blog page", async ({
+      page,
+    }) => {
+      await createUser("testuser", "Test User", "testpass123")
+      await loginUser(page, "testuser", "testpass123")
+
+      await page.goto("/")
+
+      // Navigate to new blog page
+      await page.goto("/blogs/new")
+
+      await expect(page).toHaveURL("/blogs/new")
+    })
+
+    test("user can navigate to users page", async ({ page }) => {
+      await page.goto("/")
+
+      // Click on users link in navbar (first one)
+      const usersLink = page
+        .getByRole("navigation")
+        .getByRole("link", { name: "users" })
+      await usersLink.click()
+
+      await expect(page).toHaveURL("/users")
+    })
+  })
+
+  test.describe("Blogs", () => {
+    test.beforeEach(async () => {
+      await createUser("testuser", "Test User", "testpass123")
+    })
+
+    test("logged in user can create a blog", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+
+      await page.goto("/blogs/new")
+      await page.getByLabel("Title", { exact: true }).fill("Test Blog")
+      await page.getByLabel("Author", { exact: true }).fill("Test Author")
+      await page.getByLabel("URL", { exact: true }).fill("http://testblog.com")
+      await page.getByTestId("create-blog-button").click()
+
+      // Should redirect to blogs page
+      await expect(page).toHaveURL("/blogs")
+
+      // Should show success notification
+      await expect(page.getByTestId("notification")).toBeVisible()
+
+      // Blog should appear in the list
+      await expect(page.getByTestId("blogs-list")).toContainText("Test Blog")
+    })
+
+    test("user cannot create blog without being logged in", async ({
+      page,
+    }) => {
+      await page.goto("/blogs/new")
+
+      // App currently allows access to the page even when not logged in
+      // Just verify the page loads - you may want to add auth protection later
+      await expect(page).toHaveURL("/blogs/new")
+    })
+
+    test("blogs are displayed on blogs page", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+
+      // Create a couple of blogs
+      await createBlog(page, "First Blog", "Author One", "http://blog1.com")
+      await createBlog(page, "Second Blog", "Author Two", "http://blog2.com")
+
+      await page.goto("/blogs")
+
+      // Both blogs should be visible
+      const blogsList = page.getByTestId("blogs-list")
+      await expect(blogsList).toContainText("First Blog")
+      await expect(blogsList).toContainText("Second Blog")
+    })
+
+    test("blog can be viewed individually", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await createBlog(page, "Test Blog", "Test Author", "http://testblog.com")
+
+      await page.goto("/blogs")
+
+      // Click on the blog title to view it
+      const blogLink = page.getByRole("link", { name: "Test Blog" })
+      await blogLink.click()
+
+      // Should navigate to the blog's detail page
+      await page.waitForURL(/\/blogs\/\d+/)
+      await expect(page.getByTestId("blog-detail")).toBeVisible()
+      await expect(page.getByTestId("blog-title")).toContainText("Test Blog")
+      await expect(page.getByTestId("blog-author")).toContainText("Test Author")
+    })
+
+    test("blogs can be filtered", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+
+      // Create blogs with different titles
+      await createBlog(page, "React Tutorial", "Author One", "http://react.com")
+      await createBlog(page, "Node.js Guide", "Author Two", "http://node.com")
+      await createBlog(
+        page,
+        "React Advanced",
+        "Author Three",
+        "http://react-adv.com",
+      )
+
+      await page.goto("/blogs")
+
+      const blogsList = page.getByTestId("blogs-list")
+
+      // All blogs should be visible initially
+      await expect(blogsList).toContainText("React Tutorial")
+      await expect(blogsList).toContainText("Node.js Guide")
+      await expect(blogsList).toContainText("React Advanced")
+
+      // Filter by "React"
+      await page.getByTestId("filter-input").fill("React")
+      await page.getByTestId("search-button").click()
+
+      // Only React blogs should be visible
+      await expect(blogsList).toContainText("React Tutorial")
+      await expect(blogsList).toContainText("React Advanced")
+      await expect(blogsList).not.toContainText("Node.js Guide")
+    })
+
+    test("blog shows like count", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await createBlog(page, "Test Blog", "Test Author", "http://testblog.com")
+
+      await page.goto("/blogs")
+
+      // Should show 0 likes initially
+      const blogsList = page.getByTestId("blogs-list")
+      await expect(blogsList).toContainText("0 likes")
+    })
+  })
+
+  test.describe("Me Page", () => {
+    test.beforeEach(async () => {
+      await createUser("testuser", "Test User", "testpass123")
+    })
+
+    test("redirects to login if not authenticated", async ({ page }) => {
+      await page.goto("/me")
+
+      // Should redirect to login page
+      await expect(page).toHaveURL("/login")
+    })
+
+    test("shows user profile information", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/me")
+
+      // Should show user information
+      await expect(page.getByTestId("user-profile")).toBeVisible()
+      await expect(page.getByTestId("user-name")).toContainText("Test User")
+      await expect(page.getByTestId("user-username")).toContainText("testuser")
+    })
+
+    test("shows empty reading list message", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/me")
+
+      await expect(page.getByTestId("reading-list-section")).toBeVisible()
+      await expect(page.getByTestId("empty-reading-list")).toBeVisible()
+    })
+
+    test("shows reading list with unread blog", async ({ page }) => {
+      // Create another user to own a blog
+      await createUser("blogowner", "Blog Owner", "password123")
+      await loginUser(page, "blogowner", "password123")
+      await createBlog(page, "Test Blog", "Test Author", "http://test.com")
+
+      // Login as testuser and add blog to reading list
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/blogs")
+      await page.getByRole("link", { name: "Test Blog" }).click()
+
+      // Wait for page to load and add to reading list
+      await page.waitForSelector('[data-testid="add-to-reading-list-button"]')
+
+      // Click and wait for the request to complete
+      await Promise.all([
+        page.waitForResponse((response) => response.status() === 200),
+        page.getByTestId("add-to-reading-list-button").click(),
+      ])
+
+      // Navigate to me page
+      await page.goto("/me")
+
+      // Should show in unread section
+      await expect(page.getByTestId("unread-section")).toBeVisible()
+      await expect(page.getByTestId("unread-section")).toContainText(
+        "Test Blog",
+      )
+    })
+
+    test("can mark blog as read", async ({ page }) => {
+      // Create another user to own a blog
+      await createUser("blogowner", "Blog Owner", "password123")
+      await loginUser(page, "blogowner", "password123")
+      await createBlog(page, "Test Blog", "Test Author", "http://test.com")
+
+      // Login as testuser and add blog to reading list
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/blogs")
+      await page.getByRole("link", { name: "Test Blog" }).click()
+      await page.waitForSelector('[data-testid="add-to-reading-list-button"]')
+      // Wait for server action to complete
+      await Promise.all([
+        page.waitForResponse((response) => response.status() === 200),
+        page.getByTestId("add-to-reading-list-button").click(),
+      ])
+
+      // Go to me page and mark as read
+      await page.goto("/me")
+      await page.waitForSelector('[data-testid^="mark-read-"]', {
+        timeout: 10000,
+      })
+
+      // Click the first mark as read button
+      const markReadButton = page.locator('[data-testid^="mark-read-"]').first()
+      await markReadButton.click()
+
+      // Should now show empty unread section
+      await expect(page.getByTestId("no-unread-blogs")).toBeVisible()
+    })
+
+    test("shows multiple blogs in reading list", async ({ page }) => {
+      // Create another user to own blogs
+      await createUser("blogowner", "Blog Owner", "password123")
+      await loginUser(page, "blogowner", "password123")
+      await createBlog(page, "First Blog", "Author One", "http://first.com")
+      await createBlog(page, "Second Blog", "Author Two", "http://second.com")
+
+      // Login as testuser and add both blogs to reading list
+      await loginUser(page, "testuser", "testpass123")
+
+      await page.goto("/blogs")
+      await page.getByRole("link", { name: "First Blog" }).click()
+      await page.waitForSelector('[data-testid="add-to-reading-list-button"]')
+      await Promise.all([
+        page.waitForResponse((response) => response.status() === 200),
+        page.getByTestId("add-to-reading-list-button").click(),
+      ])
+
+      await page.goto("/blogs")
+      await page.getByRole("link", { name: "Second Blog" }).click()
+      await page.waitForSelector('[data-testid="add-to-reading-list-button"]')
+      await Promise.all([
+        page.waitForResponse((response) => response.status() === 200),
+        page.getByTestId("add-to-reading-list-button").click(),
+      ])
+
+      // Go to me page
+      await page.goto("/me")
+
+      // Should show both blogs in unread section
+      const unreadSection = page.getByTestId("unread-section")
+      await expect(unreadSection).toContainText("First Blog")
+      await expect(unreadSection).toContainText("Second Blog")
+    })
+
+    test("shows API token section", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/me")
+
+      await expect(page.getByTestId("api-token-section")).toBeVisible()
+      await expect(page.getByTestId("no-token-message")).toBeVisible()
+      await expect(page.getByTestId("generate-token-button")).toBeVisible()
+    })
+
+    test("can generate API token", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/me")
+
+      // Generate token
+      await page.getByTestId("generate-token-button").click()
+
+      // Should show the generated token
+      await expect(page.getByTestId("token-display")).toBeVisible()
+      // Token should be visible in a code element
+      const token = await page.getByTestId("api-token").textContent()
+      expect(token).toBeTruthy()
+      expect(token!.length).toBeGreaterThan(10)
+    })
+
+    test("can regenerate API token", async ({ page }) => {
+      await loginUser(page, "testuser", "testpass123")
+      await page.goto("/me")
+
+      // Generate first token
+      await page.getByTestId("generate-token-button").click()
+      await page.waitForSelector('[data-testid="api-token"]')
+      const firstToken = await page.getByTestId("api-token").textContent()
+
+      // Generate new token without reloading
+      await page.getByTestId("generate-token-button").click()
+
+      // Wait until the token has changed
+      await expect(page.getByTestId("api-token")).not.toHaveText(firstToken!)
+      const secondToken = await page.getByTestId("api-token").textContent()
+
+      // Tokens should be different
+      expect(firstToken).not.toBe(secondToken)
+      expect(secondToken).toBeTruthy()
+    })
+  })
+})
+
+===== FILE: ./tests/helpers.ts =====
+import { Page } from "@playwright/test"
+
+const baseUrl = "http://localhost:3000"
+
+export const resetDatabase = async () => {
+  const response = await fetch(`${baseUrl}/api/testing/reset`, {
+    method: "DELETE",
+  })
+  if (!response.ok) {
+    const errorText = await response.text()
+    throw new Error(
+      `Failed to reset database: ${response.status} ${response.statusText} - ${errorText}`,
+    )
+  }
+}
+
+export const createUser = async (
+  username: string,
+  name: string,
+  password: string,
+) => {
+  const response = await fetch(`${baseUrl}/api/testing/users`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ username, name, password }),
+  })
+  if (!response.ok) {
+    const errorText = await response.text()
+    throw new Error(
+      `Failed to create user: ${response.status} ${response.statusText} - ${errorText}`,
+    )
+  }
+  return response.json()
+}
+
+export const loginUser = async (
+  page: Page,
+  username: string,
+  password: string,
+) => {
+  await page.goto("/login")
+  await page.getByLabel("Username", { exact: true }).fill(username)
+  await page.getByLabel("Password", { exact: true }).fill(password)
+  await page.getByRole("button", { name: "Login" }).click()
+  // Wait for navigation or notification
+  await page.waitForURL("/")
+}
+
+export const createBlog = async (
+  page: Page,
+  title: string,
+  author: string,
+  url: string,
+) => {
+  await page.goto("/blogs/new")
+  await page.getByLabel("Title", { exact: true }).fill(title)
+  await page.getByLabel("Author", { exact: true }).fill(author)
+  await page.getByLabel("URL", { exact: true }).fill(url)
+  await page.getByRole("button", { name: "Create" }).click()
+  // Wait for navigation to blogs page
+  await page.waitForURL("/blogs")
+}
+
+===== FILE: ./drizzle.config.ts =====
+import { defineConfig } from "drizzle-kit"
+import * as dotenv from "dotenv"
+
+// Load .env.test in test environment, otherwise .env.local
+const envFile = process.env.NODE_ENV === "test" ? ".env.test" : ".env.local"
+dotenv.config({ path: envFile })
+
+export default defineConfig({
+  schema: "./db/schema.ts",
+  out: "./drizzle",
+  dialect: "postgresql",
+  dbCredentials: {
+    url: process.env.DATABASE_URL!,
+  },
+})
+===== FILE: ./eslint.config.mjs =====
+import { defineConfig, globalIgnores } from "eslint/config";
+import nextVitals from "eslint-config-next/core-web-vitals";
+import nextTs from "eslint-config-next/typescript";
+
+const eslintConfig = defineConfig([
+  ...nextVitals,
+  ...nextTs,
+  // Override default ignores of eslint-config-next.
+  globalIgnores([
+    // Default ignores of eslint-config-next:
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+  ]),
+]);
+
+export default eslintConfig;
+
+===== FILE: ./set-password.ts =====
+import { config } from "dotenv"
+config({ path: ".env.local" })
+import bcrypt from "bcryptjs"
+import { eq } from "drizzle-orm"
+
+async function setPassword(username: string, password: string) {
+  const { db } = await import("./db")
+  const { users } = await import("./db/schema")
+  const hash = await bcrypt.hash(password, 10)
+  await db
+    .update(users)
+    .set({ passwordHash: hash })
+    .where(eq(users.username, username))
+  console.log(`Password set for user: ${username}`)
+}
+
+const username = process.argv[2]
+const password = process.argv[3]
+
+if (!username || !password) {
+  console.log("Usage: npx tsx set-password.ts <username> <password>")
+  process.exit(1)
+}
+
+setPassword(username, password).then(() => process.exit(0))
+===== FILE: ./test-results/.last-run.json =====
+{
+  "status": "failed",
+  "failedTests": [
+    "16aa0718c9300a9e4aa2-f08f0a3a68be0e708f2a",
+    "16aa0718c9300a9e4aa2-d978c5aaf146d1e9fb25"
+  ]
+}
+===== FILE: ./db/schema.ts =====
+import { integer, pgTable, serial, text, boolean } from "drizzle-orm/pg-core"
+import { relations } from "drizzle-orm"
+
+
+export const blogs = pgTable("blogs", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  author: text("author").notNull(),
+  url: text("url").notNull(),
+  likes: integer("likes").notNull().default(0),
+  userId: integer("user_id").notNull().references(() => users.id),
+})
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  username: text("username").notNull().unique(),
+  name: text("name").notNull(),
+  passwordHash: text("password_hash").notNull().default(""),
+  apiToken: text("api_token").unique(),
+})
+
+export const readingList = pgTable("reading_list", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => users.id),
+  blogId: integer("blog_id").notNull().references(() => blogs.id),
+  read: boolean("read").notNull().default(false),
+})
+
+export const usersRelations = relations(users, ({ many }) => ({
+  blogs: many(blogs),
+}))
+
+export const blogsRelations = relations(blogs, ({ one }) => ({
+  user: one(users, {
+    fields: [blogs.userId],
+    references: [users.id],
+  }),
+}))
+
+export const readingListRelations = relations(readingList, ({ one }) => ({
+  user: one(users, {
+    fields: [readingList.userId],
+    references: [users.id],
+  }),
+  blog: one(blogs, {
+    fields: [readingList.blogId],
+    references: [blogs.id],
+  })
+}))
+
+
+===== FILE: ./db/index.ts =====
+import { drizzle } from "drizzle-orm/neon-http"
+import * as schema from "./schema"
+
+export const db = drizzle(process.env.DATABASE_URL!, { schema, logger: true })
+===== FILE: ./postcss.config.mjs =====
+const config = {
+    plugins: {
+        "@tailwindcss/postcss": {},
+    },
+};
+
+export default config;
+===== FILE: ./next-env.d.ts =====
+/// <reference types="next" />
+/// <reference types="next/image-types/global" />
+import "./.next/dev/types/routes.d.ts";
+import "./.next/dev/types/root-params.d.ts";
+
+// NOTE: This file should not be edited
+// see https://nextjs.org/docs/app/api-reference/config/typescript for more information.
+
+===== FILE: ./tsconfig.json =====
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": ["./*"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    "**/*.mts"
+  ],
+  "exclude": ["node_modules"]
+}
+
+===== FILE: ./auth.ts =====
+import NextAuth from "next-auth"
+import Credentials from "next-auth/providers/credentials"
+import { eq } from "drizzle-orm"
+import bcrypt from "bcryptjs"
+import { db } from "./db"
+import { users } from "./db/schema"
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  providers: [
+    Credentials({
+      credentials: {
+        username: { label: "Username", type: "text" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials) {
+        if (!credentials?.username || !credentials?.password) {
+          return null
+        }
+
+        const user = await db.query.users.findFirst({
+          where: eq(users.username, credentials.username as string),
+        })
+
+        if (!user || !user.passwordHash) {
+          return null
+        }
+
+        const isValid = await bcrypt.compare(
+          credentials.password as string,
+          user.passwordHash,
+        )
+
+        if (!isValid) {
+          return null
+        }
+
+        return {
+          id: String(user.id),
+          name: user.name,
+          email: user.username,
+        }
+      },
+    }),
+  ],
+  pages: {
+    signIn: "/login",
+  },
+  session: {
+    strategy: "jwt",
+  },
+})
+===== FILE: ./next.config.ts =====
+import type { NextConfig } from "next";
+import createMDX from "@next/mdx";
+
+const nextConfig: NextConfig = {
+  pageExtensions: ["js", "jsx", "md", "mdx", "ts", "tsx"],
+  /* config options here */
+  experimental: {
+    agentFeedback: true,
+  },
+  cacheComponents: true,
+  partialPrefetching: true,
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+};
+
+const withMDX = createMDX({});
+
+
+export default withMDX(nextConfig);
+
+===== FILE: ./app/me/page.tsx =====
+import {getCurrentUser} from "@/app/services/session"
+import { generateApiToken } from "../actions/users"
+import { getReadingList } from "../services/readingLists"
+import { updateReadingListStatus } from "../actions/readingLists"
+import Link from "next/link"
+import { redirect } from "next/navigation"
+
+const mePage = async () => {
+  const user = await getCurrentUser()
+  const readingList = await getReadingList()
+
+  if (!user) {
+    redirect("/login")
+  }
+
+  const unreadBlogs = readingList.filter((blog) => !blog.read)
+  const readBlogs = readingList.filter((blog) => blog.read)
+
+  return (
+    <div className="flex gap-4 p-4">
+      <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+        <div data-testid="user-profile">
+          <h2 className="font-bold text-xl my-2">My Profile</h2>
+          <p className="text-gray-600" data-testid="user-username">Username: {user.username}</p>
+          <p className="text-gray-600" data-testid="user-name">Name: {user.name}</p>
+          <p className="text-gray-600">ID: {user.id}</p>
+        </div>
+        <div data-testid="api-token-section">
+          <h2 className="font-bold text-xl my-4">API Token</h2>
+          <div className="bg-gray-200 p-3 rounded-xl">
+            <p className="font-semibold">Current token:</p>
+            {user.apiToken ? (
+              <div data-testid="token-display"><code data-testid="api-token">{user.apiToken}</code></div>
+            ) : (
+              <p data-testid="no-token-message">No token generated yet</p>
+            )}
+          </div>
+          <form action={generateApiToken}>
+            <button
+              data-testid="generate-token-button"
+              className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm mt-4"
+              type="submit">
+                Generate new token
+            </button>
+          </form>
+        </div>
+      </div>
+      <div data-testid="reading-list-section" className="contents">
+        {readingList.length === 0 && <p data-testid="empty-reading-list">No blogs in reading list</p>}
+        <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50" data-testid="unread-section">
+          <h2 className="font-bold text-xl my-2">Unread ({unreadBlogs.length})</h2>
+          {unreadBlogs.length === 0 && <p data-testid="no-unread-blogs">No unread blogs</p>}
+          <ul className="space-y-2">
+            {unreadBlogs.map((blog) => (
+              <li key={blog.id} className="border rounded p-3 bg-yellow-100 hover:bg-yellow-50 flex items-center justify-between gap-3">
+                <Link href={`/blogs/${blog.id}`} className="font-semibold hover:underline">
+                  {blog.title}
+                </Link>
+                <form action={updateReadingListStatus}>
+                  <input type="hidden" name="blogId" value={blog.id} />
+                  <input type="hidden" name="read" value="true" />
+                  <button
+                    data-testid={`mark-read-${blog.id}`}
+                    className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm"
+                    type="submit"
+                  >
+                    Mark as read
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+          <h2 className="font-bold text-xl my-2">Read ({readBlogs.length})</h2>
+          <ul className="space-y-2">
+            {readBlogs.map((blog) => (
+              <li key={blog.id} className="border rounded p-3 bg-green-100 hover:bg-green-50 flex items-center justify-between gap-3">
+                <Link href={`/blogs/${blog.id}`} className="font-semibold hover:underline">
+                  {blog.title}
+                </Link>
+                <form action={updateReadingListStatus}>
+                  <input type="hidden" name="blogId" value={blog.id} />
+                  <input type="hidden" name="read" value="false" />
+                  <button
+                    className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm"
+                    type="submit"
+                  >
+                    Mark as unread
+                  </button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default mePage
+===== FILE: ./app/users/page.tsx =====
+import Link from "next/link"
+import { getUsers } from "../services/users"
+import Image from "next/image"
+import profile from "./profile.jpg"
+
+const Users = async () => {
+  const users = await getUsers()
+
+  return (
+    <div className="max-w-2xl mx-auto p-6">
+      <h2 className="text-2xl font-bold mb-4">Users</h2>
+      <ul className="space-y-2">
+        {users.map((user) => (
+          <li key={user.id} className="border rounded p-3 hover:bg-gray-50">
+            <Link
+              href={`/users/${user.id}`}
+              className="text-lg font-semibold hover:underline"
+            >
+              {user.name}
+            </Link>
+            <Image
+              src={profile}
+              alt="User Avatar"
+              width={50}
+              height={50}
+              className="rounded-full ml-2"
+            />
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export default Users
+===== FILE: ./app/users/[id]/page.tsx =====
+import Link from "next/link"
+import { notFound } from "next/navigation"
+import { getUserWithBlogs } from "../../services/users"
+
+const UserPage = async ({ params }: { params: Promise<{ id: string }> }) => {
+  const { id } = await params
+  const user = await getUserWithBlogs(Number(id))
+
+  if (!user) {
+    notFound()
+  }
+
+  return (
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+      <h2 className="font-bold text-xl">{user.name}</h2>
+      <p className="text-gray-600">Username: {user.username}</p>
+      <h3 className="font-semibold text-lg mt-4 mb-2">Blogs</h3>
+      <ul className="space-y-2">
+        {user.blogs.map((blog) => (
+          <li key={blog.id} className="border rounded p-3 hover:bg-gray-50">
+            <Link
+              href={`/blogs/${blog.id}`}
+              className="font-semibold hover:underline"
+            >
+              {blog.title}
+            </Link>
+            <p className="text-gray-600">Likes: {blog.likes}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export default UserPage
+===== FILE: ./app/page.tsx =====
+import Homepage from "./homepage.mdx"
+
+const Home = () => {
+  return(
+    <div className="markdown max-w-2xl mx-auto p-6">
+      <Homepage />
+    </div>
+  )
+}
+export default Home
+===== FILE: ./app/components/NavLink.tsx =====
+import Link from "next/link"
+
+interface NavLinkProps {
+  href: string
+  children: React.ReactNode
+}
+
+const NavLink = ({ href, children }: NavLinkProps) => {
+  return (
+    <Link href={href} className="hover:text-gray-300 hover:decoration-3 hover:underline underline-offset-3 font-semibold">
+      {children}
+    </Link>
+  )
+}
+
+export default NavLink
+===== FILE: ./app/components/InputField.tsx =====
+import React from "react"
+
+interface FormInputProps extends React.ComponentProps<"input"> {
+    label: string
+}
+
+const FormInput = ({ label, className, ...props} : FormInputProps) => {
+    return (
+        <label className="flex items-center gap-3">
+            <span>{label}</span>
+            <input
+                {...props}
+                className={`border border-gray-300 rounded-md p-1 ${className}`}
+            />
+        </label>
+    )
+
+}
+
+export default FormInput
+===== FILE: ./app/components/BlogBox.tsx =====
+import Link from "next/link"
+import type { blogs } from "../../db/schema"
+
+type Blog = Pick<
+  typeof blogs.$inferSelect,
+  "id" | "title" | "author" | "url" | "likes"
+>
+
+export const BlogBox = ({ blog }: { blog: Blog }) => (
+  <li className="border rounded p-3 hover:bg-gray-50">
+    <Link
+      href={`/blogs/${blog.id}`}
+      className="text-lg font-semibold hover:underline"
+    >
+      <h2>{blog.title}</h2>
+    </Link>
+    <p>By {blog.author}</p>
+    <p>{blog.likes} likes</p>
+    <Link
+      href={blog.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-blue-600 hover:underline"
+    >
+      Read more
+    </Link>
+  </li>
+)
+
+===== FILE: ./app/components/SessionProvider.tsx =====
+"use client"
+
+import { SessionProvider } from "next-auth/react"
+
+export default function AuthSessionProvider({
+  children,
+}: {
+  children: React.ReactNode
+}) {
+  return <SessionProvider>{children}</SessionProvider>
+}
+
+
+===== FILE: ./app/components/Notification.tsx =====
+"use client"
+
+import { useNotification } from "./NotificationContext"
+
+export default function Notification() {
+  const { message, type } = useNotification()
+
+  if (!message) return null
+
+
+  return <div data-testid="notification" className={`max-w-lg rounded-xl ${type === 'success' ? 'bg-green-700' : 'bg-red-800'} text-white font-bold p-2 `}>{message}</div>
+}
+===== FILE: ./app/components/NotificationContext.tsx =====
+"use client"
+
+import { createContext, useContext, useState } from "react"
+
+type NotificationType = "success" | "error"
+
+type NotificationContextType = {
+  message: string
+  type: NotificationType
+  showNotification: (message: string, type?: NotificationType) => void
+}
+
+const NotificationContext = createContext<NotificationContextType>({
+  message: "",
+  type: "success",
+  showNotification: () => {},
+})
+
+export const NotificationProvider = ({
+  children,
+}: {
+  children: React.ReactNode
+}) => {
+  const [message, setMessage] = useState("")
+  const [type, setType] = useState<NotificationType>("success")
+
+  const showNotification = (
+    msg: string,
+    notifType: NotificationType = "success",
+  ) => {
+    setMessage(msg)
+    setType(notifType)
+    setTimeout(() => setMessage(""), 5000)
+  }
+
+  return (
+    <NotificationContext value={{ message, type, showNotification }}>
+      {children}
+    </NotificationContext>
+  )
+}
+
+export const useNotification = () => useContext(NotificationContext)
+===== FILE: ./app/components/NavBar.tsx =====
+"use client"
+
+import { useSession, signOut } from "next-auth/react"
+import NavLink from "./NavLink"
+import Notification from "./Notification"
+
+export default function NavBar() {
+  const { data: session } = useSession()
+
+  return (
+    <nav className="bg-gray-800 text-white px-6 py-4 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-4">  
+        <NavLink href="/">home</NavLink>
+        <NavLink href="/blogs">blogs</NavLink>
+        <NavLink href="/users">users</NavLink>
+        {session ? (
+          <>
+            <NavLink href="/blogs/new">new blog</NavLink>
+            <NavLink href="/me">me</NavLink>
+            <em className="text-gray-300">
+              Profile: {session.user?.name}
+            </em>
+            <button 
+              onClick={() => signOut()}
+              className="bg-gray-600 hover:bg-gray-500 px-3 py-2 rounded text-sm"
+            >
+              Logout
+            </button>
+          </>
+        ) : (
+          <>
+              <NavLink href="/login">login</NavLink>
+              <NavLink href="/register">register</NavLink>
+          </>
+        )}
+      </div>
+      
+      <div className="flex items-center gap-4">
+        <Notification />
+      </div>
+    </nav>
+  )
+}
+===== FILE: ./app/homepage.mdx =====
+# Blog App
+
+Welcome to the **Blog App** built with Next.js, Drizzle ORM, and Tailwind CSS.
+
+## Features
+
+- Browse and search blogs
+- Create new blogs (for logged-in users)
+- Manage your personal reading list
+
+---
+
+Built for the [Full Stack Open](https://fullstackopen.com/) course.
+===== FILE: ./app/globals.css =====
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #171717;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.markdown h1 {
+  font-size: 2.5rem;
+  font-weight: bold;
+  margin: 1.5rem 0 1rem;
+}
+
+.markdown h2 {
+  font-size: 1.875rem;
+  font-weight: bold;
+  margin: 2rem 0 0.75rem;
+}
+
+.markdown h3 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.markdown p {
+  margin: 1rem 0;
+  line-height: 1.7;
+}
+
+.markdown a {
+  color: #3b82f6;
+  text-decoration: underline;
+}
+
+.markdown a:hover {
+  color: #2563eb;
+}
+
+.markdown ul {
+  margin: 1rem 0;
+  padding-left: 2rem;
+  line-height: 1.7;
+  list-style-type: disc;
+}
+
+.markdown ol {
+  margin: 1rem 0;
+  padding-left: 2rem;
+  line-height: 1.7;
+  list-style-type: decimal;
+}
+
+.markdown li {
+  margin: 0.5rem 0;
+}
+
+.markdown hr {
+  margin: 2rem 0;
+  opacity: 0.2;
+}
+===== FILE: ./app/login/page.tsx =====
+"use client"
+
+import { signIn } from "next-auth/react"
+import { useRouter } from "next/navigation"
+import { useState } from "react"
+import InputField from "@/app/components/InputField"
+import { useNotification } from "@/app/components/NotificationContext"
+
+export default function LoginPage() {
+  const router = useRouter()
+  const { showNotification } = useNotification()
+  const [error, setError] = useState("")
+
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const formData = new FormData(e.currentTarget)
+
+    const result = await signIn("credentials", {
+      username: formData.get("username"),
+      password: formData.get("password"),
+      redirect: false,
+    })
+
+    if (result?.error) {
+      setError("Invalid username or password")
+    } else {
+      showNotification("Logged in successfully", "success")
+      router.push("/")
+      router.refresh()
+    }
+  }
+
+  return (
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+      <h2 className="font-bold text-xl">Login</h2>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-1 mt-4">
+        <div>
+          <InputField label="Username" type="text" name="username" required />
+        </div>
+        <div>
+          <InputField label="Password" type="password" name="password" required />
+        </div>
+        <button
+          type="submit"
+          data-testid="login-button"
+          className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm"
+        >
+          Login
+        </button>
+        {error && <p data-testid="error-message" style={{ color: "red" }}>{error}</p>}
+      </form>
+    </div>
+  )
+}
+===== FILE: ./app/services/session.ts =====
+import { auth } from "@/auth"
+import { eq } from "drizzle-orm"
+import { db } from "../../db"
+import { users } from "../../db/schema"
+
+export const getCurrentUser = async () => {
+  const session = await auth()
+  if (!session?.user?.email) {
+    return null
+  }
+
+  return db.query.users.findFirst({
+    where: eq(users.username, session.user.email),
+  })
+}
+===== FILE: ./app/services/blogs.ts =====
+import { desc, eq, ilike } from "drizzle-orm"
+import { db } from "../../db"
+import { blogs } from "../../db/schema"
+import { getCurrentUser } from "./session"
+import { addToReadingList } from "./readingLists"
+
+export const getBlogs = async (filter?: string) => {
+  return db.query.blogs.findMany({
+    where: filter ? ilike(blogs.title, `%${filter}%`) : undefined,
+    orderBy: desc(blogs.likes),
+  })
+}
+
+
+export const addBlog = async (title: string, author: string, url: string) => {
+  const user = await getCurrentUser()
+  if (!user) {
+    throw new Error("User not authenticated")
+  }
+  const [newBlog] = await db.insert(blogs).values({
+    title,
+    author,
+    url,
+    userId: user.id,
+  }).returning()
+  await addToReadingList(newBlog.id)
+}
+
+export const getBlogById = async (id: number) => {
+  return db.query.blogs.findFirst({
+    where: eq(blogs.id, id),
+  })
+}
+
+export const addLikeBlog = async (id: number) => {
+  const blog = await getBlogById(id)
+  if (blog) {
+    await db
+      .update(blogs)
+      .set({ likes: blog.likes + 1 })
+      .where(eq(blogs.id, id))
+  }
+}
+===== FILE: ./app/services/users.ts =====
+import { eq } from "drizzle-orm"
+import { db } from "../../db"
+
+import { users } from "../../db/schema"
+
+export const getUsers = async () => {
+  return db.query.users.findMany()
+}
+
+export const getUserById = async (id: number) => {
+  return db.query.users.findFirst({
+    where: eq(users.id, id),
+  })
+}
+
+export const getUserWithBlogs = async (id: number) => {
+  return db.query.users.findFirst({
+    where: eq(users.id, id),
+    with: { blogs: true },
+  })
+}
+
+export const generateUserApiToken = async (userId: number) => {
+  const token = crypto.randomUUID()
+  await db.update(users)
+    .set({ apiToken: token })
+    .where(eq(users.id, userId))
+  return token
+}
+===== FILE: ./app/services/readingLists.ts =====
+import { and, eq } from "drizzle-orm"
+import { db } from "../../db"
+import { blogs, readingList } from "../../db/schema"
+import { getCurrentUser } from "./session"
+
+export const getReadingList = async () => {
+    const user = await getCurrentUser()  
+    if (!user) {
+        return []
+    }
+    return db
+    .select({
+        id: blogs.id,
+        read: readingList.read,
+        title: blogs.title,
+        author: blogs.author,
+        url: blogs.url,
+        likes: blogs.likes,
+    })
+    .from(readingList)
+    .innerJoin(blogs, eq(readingList.blogId, blogs.id))
+    .where(eq(readingList.userId, user.id))
+}
+
+export const addToReadingList = async (blogId: number) => {
+  const user = await getCurrentUser()
+    if (!user) {
+        throw new Error("User not authenticated")
+    }
+    return db.insert(readingList).values({
+        userId: user.id,
+        blogId: blogId,
+    })
+}
+
+export const removeFromReadingList = async (blogId: number) => {
+  const user = await getCurrentUser()
+    if (!user) {
+        throw new Error("User not authenticated")
+    }
+    return db.delete(readingList).where(
+        and(
+            eq(readingList.userId, user.id),
+            eq(readingList.blogId, blogId)
+        )
+    )
+}
+
+export const setReadingListStatus = async (blogId: number, read: boolean) => {
+  const user = await getCurrentUser()
+  if (!user) {
+    throw new Error("User not authenticated")
+  }
+
+  const [updatedItem] = await db
+    .update(readingList)
+    .set({ read })
+    .where(
+      and(
+        eq(readingList.userId, user.id),
+        eq(readingList.blogId, blogId)
+      )
+    )
+    .returning({ id: readingList.id })
+
+  if (!updatedItem) {
+    throw new Error("Reading list item not found")
+  }
+}
+
+===== FILE: ./app/api/me/route.ts =====
+import { NextRequest, NextResponse } from "next/server"
+import { eq } from "drizzle-orm"
+import { db } from "@/db"
+import { users } from "@/db/schema"
+
+export const GET = async (req: NextRequest) => {
+  const authHeader = req.headers.get("authorization")
+
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  const token = authHeader.slice(7).trim()
+
+  if (!token) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  const user = await db.query.users.findFirst({
+    where: eq(users.apiToken, token),
+    with: {
+      blogs: true,
+    },
+  })
+
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+
+  return NextResponse.json({
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    blogs: user.blogs,
+  })
+}
+===== FILE: ./app/api/testing/users/route.ts =====
+import { NextRequest, NextResponse } from "next/server"
+import bcrypt from "bcryptjs"
+import { db } from "@/db"
+import { users } from "@/db/schema"
+
+export const POST = async (req: NextRequest) => {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json(
+      { error: "This endpoint is not available in production" },
+      { status: 403 },
+    )
+  }
+
+  const { username, name, password } = await req.json()
+  const passwordHash = await bcrypt.hash(password, 10)
+
+  const [user] = await db
+    .insert(users)
+    .values({ username, name, passwordHash })
+    .returning({
+      id: users.id,
+      username: users.username,
+      name: users.name,
+    })
+
+  return NextResponse.json(user, { status: 201 })
+}
+===== FILE: ./app/api/testing/reset/route.ts =====
+import { NextResponse } from "next/server"
+import { db } from "@/db"
+import { blogs, readingList, users } from "@/db/schema"
+
+export const DELETE = async () => {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json(
+      { error: "This endpoint is not available in production" },
+      { status: 403 },
+    )
+  }
+
+  await db.delete(readingList)
+  await db.delete(blogs)
+  await db.delete(users)
+
+  return NextResponse.json({ message: "Database reset" }, { status: 200 })
+}
+===== FILE: ./app/api/auth/[...nextauth]/route.ts =====
+import { handlers } from "@/auth"
+
+export const { GET, POST } = handlers
+===== FILE: ./app/register/page.tsx =====
+"use client"
+
+import { useActionState } from "react"
+import { registerUser, type FormState } from "../actions/users"
+import InputField from "@/app/components/InputField"
+
+const initialState: FormState = {
+  values: {
+    username: "",
+    name: ""
+  },
+}
+
+export default function RegisterPage() {
+  const [state, formAction] = useActionState(registerUser, initialState)
+  
+  return (
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+      <h2 className="font-bold text-xl">Register</h2>
+      <form action={formAction} className="flex flex-col gap-1 mt-4">
+        <div>
+          <InputField
+            label="Username"
+            type="text"
+            name="username"
+            defaultValue={state.values.username}
+            required
+          />
+        </div>
+        <div>
+          <InputField
+            label="Name"
+            type="text"
+            name="name"
+            defaultValue={state.values.name}
+            required
+          />
+        </div>
+        <div>
+          <InputField label="Password" type="password" name="password" required />
+        </div>
+        <div>
+          <InputField
+            label="Confirm Password"
+            type="password"
+            name="confirmPassword"
+            required
+          />
+        </div>
+        <button
+          type="submit"
+          data-testid="register-button"
+          className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm"
+        >
+          Register
+        </button>
+        {state.errors?.username && <p data-testid="username-error" style={{ color: "red" }}>{state.errors.username}</p>}
+        {state.errors?.password && <p data-testid="password-error" style={{ color: "red" }}>{state.errors.password}</p>}
+        {state.errors?.passwordConfirm && <p data-testid="passwordConfirm-error" style={{ color: "red" }}>{state.errors.passwordConfirm}</p>}
+      </form>
+    </div>
+  )
+}
+===== FILE: ./app/blogs/loading.tsx =====
+const Loading = () => {
+  return <p className="text-3xl font-bold">Loading notes...</p>
+}
+
+export default Loading
+===== FILE: ./app/blogs/page.tsx =====
+import { getBlogs } from '../services/blogs'
+import { searchBlog } from '../actions/blogs'
+import { BlogBox } from '../components/BlogBox'
+
+const Blogs = async ({
+    searchParams,
+}: {
+    searchParams: Promise<{ title?: string }>
+}) => {
+    const { title } = await searchParams
+    const blogs = await getBlogs(title)
+
+    return (
+        <div className="max-w-2xl mx-auto p-6">
+            <h2 className="text-2xl font-bold mb-4">Blogs</h2>
+            <form action={searchBlog} className="mb-4 flex">
+                <input type="text" name="title" placeholder="Search by title..." className="border border-gray-300 rounded-md p-2 mr-2" data-testid="filter-input"></input>
+                <button type="submit" data-testid="search-button" className="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded">
+                    Search
+                </button>
+            </form>
+            <ul className="space-y-2" data-testid="blogs-list">
+                {blogs.map((blog) => (
+                    <BlogBox key={blog.id} blog={blog} />
+                ))}
+            </ul>
+        </div>
+    )
+}
+
+export default Blogs
+===== FILE: ./app/blogs/[id]/page.tsx =====
+import { notFound } from "next/navigation"
+import { Suspense } from "react"
+import { getBlogById } from "../../services/blogs"
+import { likeBlog } from "../../actions/blogs"
+import { addBlogToReadingList } from "../../actions/readingLists"
+import { getReadingList } from "@/app/services/readingLists"
+
+const BlogDetails = async ({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) => {
+  const { id } = await params
+  const blog = await getBlogById(Number(id))
+  const readingList = await getReadingList()
+  const isInReadingList = readingList.some((item) => item.id === Number(id))
+  console.log("isInReadingList:", isInReadingList)
+
+  if (!blog) {
+    notFound()
+  }
+
+  return (
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50" data-testid="blog-detail">
+      <h2 className="font-bold text-xl" data-testid="blog-title">{blog.title}</h2>
+      <p className="text-gray-600" data-testid="blog-author">{blog.author}</p>
+      <p>{blog.url}</p>
+      <form action={likeBlog}>
+        <input type="hidden" name="id" value={blog.id} />
+        <p className="text-gray-600">Likes: {blog.likes}</p>
+        <button type="submit" className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm">
+          Like
+        </button>  
+      </form>
+      <form action={addBlogToReadingList} className="mt-3">
+        <input type="hidden" name="id" value={blog.id} />
+        <input type="hidden" name="isInReadingList" value={String(isInReadingList)} />
+        {!isInReadingList ?
+          <button type="submit" data-testid="add-to-reading-list-button" className="bg-green-700 hover:bg-green-600 font-bold text-white px-3 py-2 rounded text-sm">
+          Add to Reading List
+          </button>
+          :
+          <button type="submit" className="bg-gray-500 hover:bg-gray-400 font-bold text-white px-3 py-2 rounded text-sm">
+          Remove from Reading List
+          </button>
+        }
+        
+      </form>
+    </div>
+  )
+}
+
+const BlogPage = ({ params }: { params: Promise<{ id: string }> }) => {
+  return (
+    <Suspense fallback={<p>Loading blog...</p>}>
+      <BlogDetails params={params} />
+    </Suspense>
+  )
+}
+
+export default BlogPage
+===== FILE: ./app/blogs/new/page.tsx =====
+"use client"
+
+import { useActionState, useEffect, useRef } from "react"
+import { createBlog, type FormState } from "@/app/actions/blogs"
+import { useRouter } from "next/navigation"
+import { useNotification } from "@/app/components/NotificationContext"
+import InputField from "@/app/components/InputField"
+
+const initialState: FormState = {
+  values: {
+    title: "",
+    author: "",
+    url: ""
+  },
+  errors: undefined,
+  success: false
+}
+
+const NewBlog = () => {
+  const [state, formAction] = useActionState(createBlog, initialState)
+  const { showNotification } = useNotification()
+  const router = useRouter()
+  const handledState = useRef(initialState)
+
+  useEffect(() => {
+    if (state.success && state !== handledState.current) {
+      handledState.current = state
+      showNotification("Blog created successfully", "success")
+      router.push("/blogs")
+    }
+  }, [state.success, showNotification, router])
+  return (
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+      <h2 className="font-bold text-xl">Create a new blog</h2>
+      <form action={formAction} className="flex flex-col gap-1 mt-4">
+        <div>
+          <InputField
+            label="Title"
+            name="title"
+            defaultValue={state.values.title}
+            required
+          />
+          
+        </div>
+        <div>
+          <InputField
+            label="Author"
+            name="author"
+            defaultValue={state.values.author}
+            required
+          />
+        </div>
+        <div>
+          <InputField
+            label="URL"
+            name="url"
+            defaultValue={state.values.url}
+            required
+          />
+        </div>
+        <button
+          type="submit"
+          data-testid="create-blog-button"
+          className="bg-blue-500 hover:bg-blue-400 font-bold text-white px-3 py-2 rounded text-sm"
+        >
+          Create
+        </button>
+        {state.errors && <p style={{ color: "red" }}>{state.errors.empty || state.errors.tooShort}</p>}
+      </form>
+    </div>
+  )
+}
+
+export default NewBlog
+===== FILE: ./app/layout.tsx =====
+import './globals.css'
+import { Suspense } from 'react'
+import AuthSessionProvider from './components/SessionProvider'
+import NavBar from './components/NavBar'
+import { NotificationProvider } from './components/NotificationContext'
+import type { Metadata } from 'next'
+
+export const metadata: Metadata = {
+  title: 'Blog App',
+  description: 'A simple blog application built with Next.js and TypeScript',
+}
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode
+}) {
+  return (
+    <html lang="en">
+      <body className="min-h-screen bg-background text-foreground">
+        <AuthSessionProvider>
+          <NotificationProvider>
+            <NavBar />
+            <Suspense fallback={<div>Loading...</div>}>{children}</Suspense>
+          </NotificationProvider>
+        </AuthSessionProvider>
+      </body>
+    </html>
+  )
+}
+===== FILE: ./app/actions/blogs.ts =====
+"use server"
+
+import { auth } from "@/auth"
+import { redirect } from "next/navigation"
+import { revalidatePath } from "next/cache"
+import { addBlog, addLikeBlog } from "../services/blogs"
+
+export type FormErrors = {
+  tooShort?: string
+  empty?: string
+}
+
+export type FormState = {
+  values: {
+    title: string,
+    author: string,
+    url: string
+  },
+  errors?: FormErrors
+  success?: boolean
+}
+
+export const createBlog = async (prevState: FormState, formData: FormData) => {
+  const session = await auth()
+  if (!session) {
+    redirect("/login")
+  }
+  
+  const errors: FormErrors = {}
+  const title = formData.get("title") as string
+  const author = formData.get("author") as string
+  const url = formData.get("url") as string
+  const values = { title, author, url }
+  if (!title || !author || !url) {
+    errors.empty = "All fields are required"
+  }
+  if (title.length < 5 || author.length < 5 || url.length < 5) {
+    errors.tooShort = "All fields must be at least 5 characters long"
+  }
+
+  if(Object.keys(errors).length > 0) {
+    return { values, errors, success: false }
+  }
+  
+  await addBlog(title, author, url)
+  revalidatePath("/blogs")
+  return { values, errors: undefined, success: true }
+}
+
+export const likeBlog = async (formData: FormData) => {
+    const id = formData.get("id") as string
+    await addLikeBlog(Number(id))
+    revalidatePath(`/blogs/${id}`)
+    revalidatePath("/blogs")
+}
+
+export const searchBlog = async (formData: FormData) => {
+    const title = formData.get("title") as string
+    redirect(`/blogs?title=${title}`)
+}
+
+===== FILE: ./app/actions/users.ts =====
+"use server"
+
+import { redirect } from "next/navigation"
+import bcrypt from "bcryptjs"
+import { db } from "../../db"
+import { users } from "../../db/schema"
+import { eq } from "drizzle-orm"
+import { revalidatePath } from "next/cache"
+import { getCurrentUser } from "../services/session"
+import { generateUserApiToken } from "../services/users"
+
+
+export type FormErrors = {
+  username?: string,
+  password?: string,
+  passwordConfirm?: string,
+}
+export type FormState = {
+  values: {
+    username: string,
+    name: string,
+  },
+  errors?: FormErrors
+}
+
+export const registerUser = async (prevState: FormState ,formData: FormData) => {
+  const username = (formData.get("username") as string)?.trim()
+  const name = (formData.get("name") as string)?.trim()
+  const password = formData.get("password") as string
+  const confirmPassword = formData.get("confirmPassword") as string
+  const errors: FormErrors = {}
+
+  if (username.length < 4) {
+    errors.username = "Username must be at least 4 characters long"
+  }
+  if (password.length < 4) {
+    errors.password = "Password must be at least 4 characters long"
+  }
+  if (password !== confirmPassword) {
+    errors.passwordConfirm = "Passwords do not match"
+  }
+  const [existingUser] = await db.select().from(users).where(eq(users.username, username)).limit(1)
+  if (existingUser) {
+    errors.username = "Username already exists"
+  }
+  if (Object.keys(errors).length > 0) {
+    const values = { username, name }
+    return { values, errors }
+  }
+  const passwordHash = await bcrypt.hash(password, 10)
+
+  await db.insert(users).values({ username, name, passwordHash })
+
+  redirect("/login")
+}
+
+
+export const generateApiToken = async () => {
+  const user = await getCurrentUser()
+  if (!user) {
+    redirect("/login")
+  }
+  await generateUserApiToken(user.id)
+  revalidatePath("/me")
+}
+===== FILE: ./app/actions/readingLists.ts =====
+"use server"
+
+import { revalidatePath } from "next/cache"
+import { addToReadingList, removeFromReadingList, setReadingListStatus } from "../services/readingLists"
+
+export const addBlogToReadingList = async (formData: FormData) => {
+    const id = formData.get("id") as string
+    const isInReadingList = formData.get("isInReadingList") === "true"
+    if (isInReadingList) {
+        await removeFromReadingList(Number(id))
+    }else{
+        await addToReadingList(Number(id))
+    }
+    revalidatePath(`/me`)
+    revalidatePath(`/blogs/${id}`)
+}
+
+export const updateReadingListStatus = async (formData: FormData) => {
+    const blogId = Number(formData.get("blogId"))
+    const read = formData.get("read")
+    if (!Number.isInteger(blogId) || blogId < 1 || (read !== "true" && read !== "false")) {
+        throw new Error("Invalid reading list update")
+    }
+
+    await setReadingListStatus(blogId, read === "true")
+    revalidatePath("/me")
+}
+===== FILE: ./mdx-components.tsx =====
+import type {MDXComponents} from 'mdx/types'
+
+export function useMDXComponents(components: MDXComponents): MDXComponents {
+  return {
+    ...components,
+  }
+}

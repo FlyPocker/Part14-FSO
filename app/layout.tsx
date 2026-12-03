@@ -1,5 +1,13 @@
-import Link from 'next/link'
-import { Suspense } from 'react'
+import './globals.css'
+import AuthSessionProvider from './components/SessionProvider'
+import NavBar from './components/NavBar'
+import { NotificationProvider } from './components/NotificationContext'
+import type { Metadata } from 'next'
+
+export const metadata: Metadata = {
+  title: 'Blog App',
+  description: 'A simple blog application built with Next.js and TypeScript',
+}
 
 export default function RootLayout({
   children,
@@ -8,17 +16,13 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body>
-        <nav>
-          <Link href="/">Home</Link>
-          {" | "}
-          <Link href="/blogs">Blogs</Link>
-          {" | "}
-          <Link href="/blogs/new">New Blog</Link>
-          {" | "}
-          <Link href="/users">Users</Link>
-        </nav>
-        <Suspense fallback={<div>Loading...</div>}>{children}</Suspense>
+      <body className="min-h-screen bg-background text-foreground">
+        <AuthSessionProvider>
+          <NotificationProvider>
+            <NavBar />
+            {children}
+          </NotificationProvider>
+        </AuthSessionProvider>
       </body>
     </html>
   )

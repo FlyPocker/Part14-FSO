@@ -19,3 +19,11 @@ export const getUserWithBlogs = async (id: number) => {
     with: { blogs: true },
   })
 }
+
+export const generateUserApiToken = async (userId: number) => {
+  const token = crypto.randomUUID()
+  await db.update(users)
+    .set({ apiToken: token })
+    .where(eq(users.id, userId))
+  return token
+}

@@ -11,15 +11,20 @@ const UserPage = async ({ params }: { params: Promise<{ id: string }> }) => {
   }
 
   return (
-    <div>
-      <h2>{user.name}</h2>
-      <p>Username: {user.username}</p>
-      <h3>Blogs</h3>
-      <ul>
+    <div className="max-w-2xl mt-2 mx-auto p-5 border rounded shadow-md bg-gray-50">
+      <h2 className="font-bold text-xl">{user.name}</h2>
+      <p className="text-gray-600">Username: {user.username}</p>
+      <h3 className="font-semibold text-lg mt-4 mb-2">Blogs</h3>
+      <ul className="space-y-2">
         {user.blogs.map((blog) => (
-          <li key={blog.id}>
-            <Link href={`/blogs/${blog.id}`}>{blog.title}</Link>
-            Likes: {blog.likes}
+          <li key={blog.id} className="border rounded p-3 hover:bg-gray-50">
+            <Link
+              href={`/blogs/${blog.id}`}
+              className="font-semibold hover:underline"
+            >
+              {blog.title}
+            </Link>
+            <p className="text-gray-600">Likes: {blog.likes}</p>
           </li>
         ))}
       </ul>

@@ -1,9 +1,8 @@
 import { getBlogs } from '../services/blogs'
-import Link from 'next/link'
 import { searchBlog } from '../actions/blogs'
-import { Suspense } from 'react'
+import { BlogBox } from '../components/BlogBox'
 
-const BlogList = async ({
+const Blogs = async ({
     searchParams,
 }: {
     searchParams: Promise<{ title?: string }>
@@ -12,39 +11,20 @@ const BlogList = async ({
     const blogs = await getBlogs(title)
 
     return (
-        <div>
-            <h1>Blogs</h1>
-            <form action={searchBlog}>
-                <input type="text" name="title" placeholder="Search by title..."></input>
-                <button type="submit">Search</button>
+        <div className="max-w-2xl mx-auto p-6">
+            <h2 className="text-2xl font-bold mb-4">Blogs</h2>
+            <form action={searchBlog} className="mb-4 flex">
+                <input type="text" name="title" placeholder="Search by title..." className="border border-gray-300 rounded-md p-2 mr-2" data-testid="filter-input"></input>
+                <button type="submit" data-testid="search-button" className="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded">
+                    Search
+                </button>
             </form>
-            <ul>
+            <ul className="space-y-2" data-testid="blogs-list">
                 {blogs.map((blog) => (
-                    <li key={blog.id}>
-                        <Link href={`/blogs/${blog.id}`}>
-                            <h2>{blog.title}</h2>
-                        </Link>
-                        <p>By {blog.author}</p>
-                        <p>Likes: {blog.likes}</p>
-                        <Link href={blog.url} target="_blank" rel="noopener noreferrer">
-                            Read more
-                        </Link>
-                    </li>
+                    <BlogBox key={blog.id} blog={blog} />
                 ))}
             </ul>
         </div>
-    )
-}
-
-const Blogs = ({
-    searchParams,
-}: {
-    searchParams: Promise<{ title?: string }>
-}) => {
-    return (
-        <Suspense fallback={<p>Loading blogs...</p>}>
-            <BlogList searchParams={searchParams} />
-        </Suspense>
     )
 }
 
